@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Grapher">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000">
+<title>Pocket Grapher</title>
+<style>
+:root{color-scheme:dark;--ink:#fff;--dim:#8a8a8a;--key:#2a2a2a;--line:#e7e7e7;--num:#f2f2f2;--op:#ccc;--s:#87b9da;--a:#a0c052;--sl:#baebf3;--al:#ceffb7;--cur:#ed55a0}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html{height:100%;background:#000}
+body{height:100%;display:flex;flex-direction:column;gap:6px;max-width:520px;margin:auto;padding:calc(env(safe-area-inset-top) + 4px) 8px calc(env(safe-area-inset-bottom) + 6px);background:#000;color:var(--ink);font-family:ui-rounded,system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+#st{font-size:12px;color:var(--dim)}
+#wrap{flex:1;min-height:80px;position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+#scr{position:absolute;inset:0;overflow:auto;padding:8px 10px;font:17px/1.45 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+.r{text-align:right;font-weight:700;border-bottom:1px solid var(--key)}
+.c{display:inline-block;width:2px;height:1.1em;background:var(--cur);vertical-align:text-bottom}
+.on{background:var(--key);border-radius:4px}
+table{width:100%;text-align:right;font-size:14px}
+#top,#pad{display:grid;grid-template-columns:repeat(5,1fr);column-gap:6px}
+button{position:relative;height:clamp(30px,5.2vh,46px);margin-top:14px;border:1px solid var(--line);border-radius:9px;background:#000;color:#fff;font:600 16px ui-rounded,system-ui,sans-serif;touch-action:manipulation}
+#top button{height:32px;font-size:13px;border:0;background:var(--op);color:#000}
+button:active{filter:brightness(.7)}
+button i,button u{position:absolute;bottom:100%;margin-bottom:2px;font:600 10px/11px ui-rounded,system-ui,sans-serif;text-decoration:none;white-space:nowrap}
+button i{left:2px;color:var(--sl)}
+button u{right:2px;color:var(--al)}
+button.n{background:var(--num);border-color:var(--num);color:#000;font-size:20px}
+button.o{background:var(--op);border-color:var(--op);color:#000}
+button.s{background:var(--s);border-color:var(--s)}
+button.al{background:var(--a);border-color:var(--a)}
+</style>
+<div id="st"></div>
+<div id="wrap"><div id="scr"></div><canvas id="cv"></canvas></div>
+<div id="top"></div>
+<div id="pad"></div>
+<script>
+const $=id=>document.getElementById(id),scr=$('scr'),cv=$('cv');
+let S={y:[[],[],[],[]],w:[['⁻','1','0'],['1','0'],['⁻','1','0'],['1','0'],['0'],['1']],v:{},hist:[],ent:[],h:[],deg:false};
+try{Object.assign(S,JSON.parse(localStorage.getItem('pg1')))}catch(e){}
+let mode='home',mod=0,cur=S.h.length,sel=0,menu,msel=0,back,trace=null,off=0,ei=S.ent.length,fresh=false;
+
+/* math engine */
+const ang=()=>S.deg?Math.PI/180:1;
+const tidy=v=>Math.abs(v)<1e-12?0:Math.abs(v)>1e15?NaN:v;
+const FN={'√(':Math.sqrt,'sin(':v=>tidy(Math.sin(v*ang())),'cos(':v=>tidy(Math.cos(v*ang())),'tan(':v=>tidy(Math.tan(v*ang())),'sin⁻¹(':v=>Math.asin(v)/ang(),'cos⁻¹(':v=>Math.acos(v)/ang(),'tan⁻¹(':v=>Math.atan(v)/ang(),'log(':Math.log10,'ln(':Math.log,'10^(':v=>10**v,'e^(':Math.exp,'abs(':Math.abs};
+const fact=n=>{if(n<0||n%1||n>170)return NaN;let r=1;while(n>1)r*=n--;return r};
+const choose=(n,r,perm)=>{if(n%1||r%1||n<0||r<0)return NaN;if(r>n)return 0;let x=1;for(let j=0;j<r;j++)x*=perm?n-j:(n-j)/(j+1);return perm?x:Math.round(x)};
+function compile(t){
+ let i=0;
+ const err=()=>{throw Error('syntax')};
+ const is=s=>t[i]===s&&++i;
+ const digit=c=>c!==undefined&&/^[0-9.]$/.test(c);
+ const starts=c=>c!==undefined&&(digit(c)||c in FN||['(','π','e','Ans'].includes(c)||/^[A-Zθ]$/.test(c));
+ const add=()=>{let a=mul();while(t[i]==='+'||t[i]==='−'){const o=t[i++],x=a,b=mul();a=o==='+'?v=>x(v)+b(v):v=>x(v)-b(v)}return a};
+ const mul=()=>{let a=comb();for(;;){const o=t[i];if(o==='×'||o==='÷')i++;else if(!starts(o))return a;const x=a,b=comb();a=o==='÷'?v=>x(v)/b(v):v=>x(v)*b(v)}};
+ const comb=()=>{let a=neg();while(t[i]==='nCr'||t[i]==='nPr'){const o=t[i++],x=a,b=neg();a=v=>choose(x(v),b(v),o==='nPr')}return a};
+ const neg=()=>{if(is('⁻')||is('−')){const a=neg();return v=>-a(v)}return pow()};
+ const pow=()=>{const a=post();if(is('^')){const b=neg();return v=>a(v)**b(v)}return a};
+ const post=()=>{let a=atom();for(;;){const x=a;if(is('²'))a=v=>x(v)**2;else if(is('⁻¹'))a=v=>1/x(v);else if(is('!'))a=v=>fact(x(v));else return a}};
+ const atom=()=>{
+  const c=t[i];
+  if(digit(c)||c==='ᴇ'){
+   let s='';while(digit(t[i]))s+=t[i++];
+   let n=s?Number(s):1;
+   if(is('ᴇ')){const g=is('⁻')||is('−')?-1:1;let x='';while(digit(t[i]))x+=t[i++];if(!x)err();n*=10**(g*x)}
+   if(isNaN(n))err();
+   return()=>n}
+  i++;
+  if(c==='π')return()=>Math.PI;
+  if(c==='e')return()=>Math.E;
+  if(c==='Ans'||/^[A-Zθ]$/.test(c||''))return v=>v[c]||0;
+  if(c==='('||c in FN){const a=add();is(')');if(c==='(')return a;const f=FN[c];return v=>f(a(v))}
+  err()};
+ const f=add();if(i<t.length)err();return f;
+}
+const fmt=n=>!isFinite(n)?'Undefined':n&&(Math.abs(n)>=1e12||Math.abs(n)<1e-6)?n.toExponential(9).replace(/\.?0+e/,'e').replace('e+','ᴇ').replace('e','ᴇ'):String(+n.toPrecision(12));
+const short=n=>isFinite(n)?String(+n.toPrecision(6)):'—';
+const frac=x=>{let h=1,H=0,k=0,K=1,b=x;for(let j=0;j<30;j++){const a=Math.floor(b);[h,H]=[a*h+H,h];[k,K]=[a*k+K,k];if(Math.abs(x-h/k)<=1e-10*Math.max(1,Math.abs(x)))break;b=1/(b-a)}return k>10000?'No simple fraction':k>1?h+'/'+k:String(h)};
+const toTok=n=>[...String(+n.toPrecision(10)).replace('e+','ᴇ').replace('e','ᴇ').replace(/-/g,'⁻')];
+const num=t=>{try{return compile(t)(S.v)}catch(e){return NaN}};
+const win=()=>S.w.map(num);
+const setW=a=>a.forEach((n,i)=>S.w[i]=toTok(n));
+const funcs=()=>S.y.flatMap((t,i)=>{if(!t.length)return[];try{const f=compile(t),env={...S.v};return[[i,x=>(env.X=x,f(env))]]}catch(e){return[]}});
+
+/* graph tools */
+function roots(g,a,b){
+ const out=[],d=(b-a)/1000;
+ for(let j=0;j<=1000;j++){
+  let l=a+j*d,h=l+d;const p=g(l);
+  if(p===0){out.push(l);continue}
+  if(j<1000&&p*g(h)<0){for(let n=0;n<60;n++){const m=(l+h)/2;if(g(l)*g(m)<=0)h=m;else l=m}if(Math.abs(g(l))<1e-6)out.push(l)}
+ }
+ return out.slice(0,12);
+}
+function extrema(g,a,b,s){
+ const out=[],d=(b-a)/1000;
+ for(let j=1;j<1000;j++){
+  const x=a+j*d,y=g(x);
+  if(s*y<s*g(x-d)&&s*y<=s*g(x+d)){
+   let l=x-d,h=x+d;
+   for(let n=0;n<80;n++){const m=l+(h-l)/3,o=h-(h-l)/3;if(s*g(m)<s*g(o))h=o;else l=m}
+   if(Math.abs(g(l))<=2*Math.abs(y)+1)out.push(l)}
+ }
+ return out.slice(0,12);
+}
+const go=m=>{mode=m;cur=T().length};
+const say=(a,b)=>{S.hist=[...S.hist,[a,b]].slice(-30);go('home')};
+function calc(kind,name){
+ const [a,b]=win(),F=funcs(),r=n=>Math.abs(n)<1e-9?0:+n.toPrecision(7);
+ if(F.length<(kind==='x'?2:1))return say(name,'Add more functions in Y=');
+ let out=[];
+ if(kind==='x'){const [[i,f],[j,g]]=F;out=roots(x=>f(x)-g(x),a,b).map(x=>[`Y${i+1}, Y${j+1}`,x,f(x)])}
+ else for(const [i,g] of F)for(const x of kind==='z'?roots(g,a,b):extrema(g,a,b,kind==='min'?1:-1))out.push(['Y'+(i+1),x,g(x)]);
+ if(!out.length)return say(name,'None in window');
+ for(const [l,x,y] of out)say(name+' '+l,`(${r(x)}, ${r(y)})`);
+}
+function zoom(f){const [a,b,c,d]=win(),x=(a+b)/2,y=(c+d)/2,w=(b-a)*f/2,h=(d-c)*f/2;setW([x-w,x+w,y-h,y+h]);go('graph')}
+function fit(){
+ const [a,b]=win(),ys=[];
+ for(const [,g] of funcs())for(let j=0;j<=200;j++){const y=g(a+(b-a)*j/200);if(isFinite(y))ys.push(y)}
+ if(ys.length){const c=Math.min(...ys),d=Math.max(...ys),p=(d-c)*.05||1;setW([a,b,c-p,d+p])}
+ go('graph');
+}
+const ZOOM=[['Zoom in',()=>zoom(.5)],['Zoom out',()=>zoom(2)],['Standard',()=>{setW([-10,10,-10,10]);go('graph')}],['Trig',()=>{const p=S.deg?360:2*Math.PI;setW([-p,p,-4,4]);go('graph')}],['Fit y to curves',fit]];
+const CALC=[['Zeros',()=>calc('z','zero')],['Minimums',()=>calc('min','min')],['Maximums',()=>calc('max','max')],['Intersections (first two)',()=>calc('x','intersect')]];
+const MATH=[['Ans ▶ Frac',()=>say('Ans▶Frac',frac(S.v.Ans||0))],['abs(',()=>put('abs(')],['! factorial',()=>put('!')],['nCr',()=>put('nCr')],['nPr',()=>put('nPr')]];
+
+/* keys: label, action, 2nd label, 2nd action, alpha, style */
+const TOP=[['Y=','#y'],['window','#win'],['zoom','#zoom'],['trace','#trace','calc','#calc'],['graph','#graph','table','#table']];
+const PAD=[
+['2nd','#2nd',,,,'s'],['mode','#mode','quit','#home','B'],['del','#del',,,'C'],['◀','#left'],['▶','#right'],
+['alpha','#alpha',,,,'al'],['X','X'],['▲','#up'],['▼','#down'],['clear','#clear','reset','#wipe'],
+['x⁻¹','⁻¹',,,'D'],['sin','sin(','sin⁻¹','sin⁻¹(','E'],['cos','cos(','cos⁻¹','cos⁻¹(','F'],['tan','tan(','tan⁻¹','tan⁻¹(','G'],['^','^','π','π','H'],
+['x²','²','√','√(','I'],['EE','ᴇ',,,'J'],['(','(',,,'K'],[')',')',,,'L'],['÷','÷','e','e','M','o'],
+['log','log(','10ˣ','10^(','N'],['7','7',,,'O','n'],['8','8',,,'P','n'],['9','9',,,'Q','n'],['×','×',,,'R','o'],
+['ln','ln(','eˣ','e^(','S'],['4','4',,,'T','n'],['5','5',,,'U','n'],['6','6',,,'V','n'],['−','−',,,'W','o'],
+['sto→','→',,,'X'],['1','1',,,'Y','n'],['2','2',,,'Z','n'],['3','3',,,'θ','n'],['+','+',,,,'o'],
+['math','#math',,,'A'],['0','0',,,,'n'],['.','.',,,,'n'],['(−)','⁻','ans','Ans',,'n'],['enter','#enter','entry','#entry',,'o']];
+for(const [id,list] of [['top',TOP],['pad',PAD]])for(const k of list){
+ const b=document.createElement('button');
+ const arrow='◀▶▲▼'.includes(k[0]);
+ b.className=arrow?'n':k[5]||'';
+ b.innerHTML=`<i>${k[2]||''}</i><u>${k[4]||''}</u>${k[0]}${arrow?'\uFE0E':''}`;
+ b.onclick=()=>press(k);
+ $(id).append(b);
+}
+const T=()=>mode==='y'?S.y[sel]:mode==='win'?S.w[sel]:S.h;
+function press([,a,,a2,al]){
+ if(a==='#2nd')mod=mod===2?0:2;
+ else if(a==='#alpha')mod=mod===1?0:1;
+ else{const x=mod===2&&a2?a2:mod===1&&al?al:a;mod=0;x[0]==='#'?cmd(x.slice(1)):put(x)}
+ render();
+}
+function put(a){
+ if(mode==='menu'){if(menu[1][a-1])pick(a-1);return}
+ if(mode==='graph'||mode==='table')go('home');
+ const t=T();
+ if(mode==='win'&&fresh){t.length=0;cur=0}
+ fresh=false;
+ if(mode==='home'&&!t.length&&['+','−','×','÷','^','²','⁻¹','→','!','nCr','nPr'].includes(a)){t.push('Ans');cur=1}
+ t.splice(cur++,0,a);
+}
+function ask(title,items){if(mode!=='menu')back=mode;menu=[title,items];msel=0;mode='menu'}
+function pick(n){mode=back;menu[1][n][1]()}
+function startTrace(){const F=funcs(),[a,b]=win();trace=F.length?{i:F[0][0],x:(a+b)/2}:null}
+function recall(d){ei=Math.max(0,Math.min(S.ent.length,ei+d));S.h=[...(S.ent[ei]||[])];cur=S.h.length}
+function solve(){
+ const src=S.h.length?S.h:S.ent[S.ent.length-1];
+ if(!src)return;
+ const j=src.indexOf('→'),name=src[j+1];
+ let out;
+ try{
+  if(j>=0&&(!/^[A-Zθ]$/.test(name||'')||src.length!==j+2))throw 0;
+  const r=compile(j<0?src:src.slice(0,j))(S.v);
+  if(isFinite(r)){S.v.Ans=r;if(j>=0)S.v[name]=r}
+  out=fmt(r);
+ }catch(e){out='Syntax error'}
+ if(S.h.length)S.ent=[...S.ent,S.h].slice(-20);
+ say(src.join(''),out);
+ S.h=[];cur=0;ei=S.ent.length;
+}
+function cmd(c){
+ const d=c==='up'||c==='left'?-1:1;
+ if(mode==='menu'&&['left','right','del'].includes(c))return;
+ if(c==='y'||c==='win'){mode=c;sel=0;cur=T().length;fresh=true}
+ else if(c==='graph'){go('graph');trace=null}
+ else if(c==='trace'){go('graph');startTrace()}
+ else if(c==='table'){go('table');off=0}
+ else if(c==='zoom')ask('Zoom',ZOOM);
+ else if(c==='calc')ask('Calculate within window',CALC);
+ else if(c==='math')ask('Math',MATH);
+ else if(c==='mode')S.deg=!S.deg;
+ else if(c==='home')go('home');
+ else if(c==='wipe'){S.hist=[];S.ent=[];S.h=[];ei=0;go('home')}
+ else if(c==='del'){fresh=false;if(cur)T().splice(--cur,1)}
+ else if(c==='clear'){
+  if(mode==='menu')mode=back;
+  else if(mode==='graph'||mode==='table')go('home');
+  else if(T().length){T().length=0;cur=0}
+  else if(mode==='home')S.hist=[];
+  else go('home')}
+ else if(c==='left'||c==='right'){
+  fresh=false;
+  if(mode==='graph'){if(!trace)startTrace();if(trace){const [a,b]=win();trace.x+=d*(b-a)/100}}
+  else cur=Math.max(0,Math.min(T().length,cur+d))}
+ else if(c==='up'||c==='down'){
+  if(mode==='menu')msel=(msel+d+menu[1].length)%menu[1].length;
+  else if(mode==='table')off+=d;
+  else if(mode==='graph'){const F=funcs();if(trace&&F.length){const n=F.findIndex(f=>f[0]===trace.i);trace.i=F[(n+d+F.length)%F.length][0]}else startTrace()}
+  else if(mode==='y'||mode==='win'){const n=mode==='y'?4:6;sel=(sel+d+n)%n;cur=T().length;fresh=true}
+  else recall(d)}
+ else if(c==='enter'){
+  if(mode==='menu')pick(msel);
+  else if(mode==='y'||mode==='win')cmd('down');
+  else if(mode==='home')solve();
+  else go('home')}
+ else if(c==='entry'){go('home');recall(-1)}
+}
+
+/* display */
+const line=(t,on)=>on?t.slice(0,cur).join('')+'<b class=c></b>'+t.slice(cur).join(''):t.join('');
+function render(){
+ $('st').textContent=(S.deg?'DEG':'RAD')+(mod===2?'   2nd':mod===1?'   alpha':'');
+ const g=mode==='graph';
+ cv.style.display=g?'block':'none';
+ scr.style.display=g?'none':'block';
+ let h='';
+ const rows=(list,names)=>list.map((t,i)=>`<div data-s="${i}" class="${i===sel?'on':''}">${names[i]}=${line(t,i===sel)}</div>`).join('');
+ if(mode==='home')h=S.hist.map(([e,r])=>`<div>${e}</div><div class=r>${r}</div>`).join('')+`<div>${line(S.h,true)}</div>`;
+ else if(mode==='y')h=rows(S.y,['Y1','Y2','Y3','Y4']);
+ else if(mode==='win')h=rows(S.w,['Xmin','Xmax','Ymin','Ymax','TblStart','ΔTbl']);
+ else if(mode==='menu')h=`<b>${menu[0]}</b>`+menu[1].map((m,i)=>`<div data-s="${i}" class="${i===msel?'on':''}">${i+1}: ${m[0]}</div>`).join('');
+ else if(mode==='table'){
+  const F=funcs(),w=win();
+  if(!F.length)h='Add a function in Y= first';
+  else{
+   h='<table><tr><th>X'+F.map(([i])=>'<th>Y'+(i+1)).join('');
+   for(let n=off;n<off+12;n++){const x=w[4]+n*w[5];h+='<tr><td>'+short(x)+F.map(([,f])=>'<td>'+short(f(x))).join('')}
+   h+='</table>'}
+ }
+ if(g)draw();else{scr.innerHTML=h;scr.scrollTop=mode==='home'?scr.scrollHeight:0}
+ try{localStorage.setItem('pg1',JSON.stringify(S))}catch(e){}
+}
+function draw(){
+ const q=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight,c=cv.getContext('2d');
+ cv.width=W*q;cv.height=H*q;c.scale(q,q);
+ const [a,b,lo,hi]=win(),css=getComputedStyle(document.documentElement),col=n=>css.getPropertyValue(n);
+ c.font='12px ui-monospace,Menlo,monospace';c.fillStyle=col('--ink');
+ if(!(b>a&&hi>lo&&isFinite(b-a)&&isFinite(hi-lo))){c.fillText('Check the window values',10,20);return}
+ const px=x=>(x-a)/(b-a)*W,py=y=>H-(y-lo)/(hi-lo)*H;
+ const seg=(x1,y1,x2,y2,s,w)=>{c.strokeStyle=s;c.lineWidth=w;c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.stroke()};
+ const nice=r=>{const p=10**Math.floor(Math.log10(r)),m=r/p;return(m<2?1:m<5?2:5)*p};
+ for(let s=nice((b-a)/8),x=Math.ceil(a/s)*s,n=0;x<=b&&n<50;x+=s,n++)seg(px(x),0,px(x),H,col('--key'),.7);
+ for(let s=nice((hi-lo)/8),y=Math.ceil(lo/s)*s,n=0;y<=hi&&n<50;y+=s,n++)seg(0,py(y),W,py(y),col('--key'),.7);
+ seg(0,py(0),W,py(0),col('--dim'),1.5);
+ seg(px(0),0,px(0),H,col('--dim'),1.5);
+ c.fillText(`x ${short(a)} to ${short(b)}   y ${short(lo)} to ${short(hi)}`,6,H-6);
+ const F=funcs(),COL=['#2f80ed','#e5533d','#1f9d55','#a44cc9'];
+ for(const [i,f] of F){
+  c.strokeStyle=COL[i];c.lineWidth=2;c.beginPath();
+  let pen=false,last=0;
+  for(let X=0;X<=W;X++){
+   const y=f(a+X/W*(b-a));
+   if(!isFinite(y)){pen=false;continue}
+   const Y=Math.max(-H,Math.min(2*H,py(y)));
+   if(pen&&Math.abs(Y-last)<=H)c.lineTo(X,Y);else c.moveTo(X,Y);
+   pen=true;last=Y}
+  c.stroke();
+ }
+ const t=trace&&F.find(f=>f[0]===trace.i);
+ if(t){
+  trace.x=Math.max(a,Math.min(b,trace.x));
+  const y=t[1](trace.x);
+  if(isFinite(y)){c.fillStyle=COL[trace.i];c.beginPath();c.arc(px(trace.x),py(y),5,0,7);c.fill()}
+  c.fillStyle=col('--ink');
+  c.fillText(`Y${trace.i+1}  x=${short(trace.x)}  y=${short(y)}`,6,16);
+ }
+ const bad=S.y.findIndex((v,i)=>v.length&&!F.some(f=>f[0]===i));
+ if(bad>=0){c.fillStyle=col('--ink');c.fillText(`Y${bad+1}: syntax error`,6,32)}
+}
+cv.onclick=e=>{if(!trace)startTrace();if(trace){const [a,b]=win();trace.x=a+e.offsetX/cv.clientWidth*(b-a);draw()}};
+scr.onclick=e=>{
+ const el=e.target.closest('[data-s]');
+ if(!el)return;
+ const n=+el.dataset.s;
+ if(mode==='menu')pick(n);else{sel=n;cur=T().length;fresh=true}
+ render();
+};
+onresize=render;
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+render();
+</script>
+</html>
